@@ -20,14 +20,14 @@ def export_tools():
         mime="application/json",
     )
 
-    # All final structures
+    # Lowest-energy structure of every run
     structures = {
         f"run_{i+1}": r["structure"] for i, r in enumerate(results)
     }
     structures_json = json.dumps(structures, indent=2)
     st.download_button(
-        "Download all final structures (JSON)",
+        "Download lowest-energy structures (JSON)",
         data=structures_json,
-        file_name="final_structures.json",
+        file_name="lowest_energy_structures.json",
         mime="application/json",
     )

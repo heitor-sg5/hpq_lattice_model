@@ -4,10 +4,7 @@ from analytics.statistics import compute_statistics_table
 from ui.plots.energy import plot_energy_vs_step_interactive, plot_energy_multi_runs
 from ui.plots.temperature import plot_temperature_vs_step_interactive, plot_temperature_multi_runs
 from ui.plots.moves import plot_moves_histogram_single, plot_moves_histogram_multi
-from ui.plots.contacts import contact_heatmap_from_runs, cladogram_from_runs
-
-def accepted_only(traj):
-    return [s for s in traj if s.get("accepted", False)]
+from ui.plots.contacts import contact_heatmap_from_runs, contact_dendrogram_from_runs
 
 def analytics_panel():
     """Render analytics panel with tabs for different visualizations."""
@@ -15,48 +12,45 @@ def analytics_panel():
     if not results:
         return
 
-    tabs = st.tabs(["Energy", "Temperature", "Moves", "Contacts", "Cladogram"])
+    tabs = st.tabs(["Energy", "Temperature", "Moves", "Contacts", "Contact dendrogram"])
 
     with tabs[0]:
         if len(results) == 1:
-            traj = accepted_only(results[0]["trajectory"])
-            fig = plot_energy_vs_step_interactive(traj)
+            fig = plot_energy_vs_step_interactive(results[0]["trajectory"])
         else:
-            trajectories = [accepted_only(r["trajectory"]) for r in results]
-            fig = plot_energy_multi_runs(trajectories)
-        st.plotly_chart(fig, use_container_width=True)
+            fig = plot_energy_multi_runs([r["trajectory"] for r in results])
+        st.plotly_chart(fig)
 
     with tabs[1]:
         if len(results) == 1:
-            traj = results[0]["trajectory"]
-            fig = plot_temperature_vs_step_interactive(traj)
+            fig = plot_temperature_vs_step_interactive(results[0]["trajectory"])
         else:
-            trajectories = [r["trajectory"] for r in results]
-            fig = plot_temperature_multi_runs(trajectories)
-        st.plotly_chart(fig, use_container_width=True)
+            fig = plot_temperature_multi_runs([r["trajectory"] for r in results])
+        st.plotly_chart(fig)
 
     with tabs[2]:
         if len(results) == 1:
             fig = plot_moves_histogram_single(results[0])
         else:
             fig = plot_moves_histogram_multi(results)
-        st.plotly_chart(fig, use_container_width=True)
+        st.plotly_chart(fig)
 
     with tabs[3]:
         seq = st.session_state.get("sequence", "")
         fig = contact_heatmap_from_runs(results, seq)
         if fig is not None:
-            st.plotly_chart(fig, use_container_width=True)
+            st.plotly_chart(fig)
+            st.caption("Fraction of runs whose lowest-energy structure has each contact.")
 
     with tabs[4]:
         seq = st.session_state.get("sequence", "")
-        fig = cladogram_from_runs(results, seq)
+        fig = contact_dendrogram_from_runs(results, seq)
         if fig is not None:
-            st.pyplot(fig, clear_figure=True)
+            st.pyplot(fig)
         else:
             st.info(
-                "Cladogram is only shown when there are at least two residues "
-                "and a non-trivial contact pattern to cluster."
+                "The dendrogram needs at least two residues and at least one "
+                "contact in the lowest-energy structures."
             )
 
     # Statistics table below all charts
@@ -64,4 +58,4 @@ def analytics_panel():
     st.markdown("**Simulation Statistics**")
     seq = st.session_state.get("sequence", "")
     stats_df = compute_statistics_table(results, seq)
-    st.dataframe(stats_df, use_container_width=True, hide_index=True)
+    st.dataframe(stats_df, hide_index=True)

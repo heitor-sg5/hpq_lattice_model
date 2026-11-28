@@ -1,7 +1,7 @@
 import os
 
 # Directory paths
-DATA_DIR = "data"
+DATA_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data")
 
 # Default simulation parameters
 DEFAULT_PARAMS = {

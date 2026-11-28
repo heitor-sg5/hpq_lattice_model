@@ -19,7 +19,7 @@ def plot_moves_histogram_single(result, eps=1.0):
     )
     fig.update_layout(
         xaxis_title="Move type",
-        yaxis_title="Log count",
+        yaxis_title="log10(count + 1)",
         height=300,
         margin=dict(l=0, r=0, t=30, b=0),
     )
@@ -59,7 +59,7 @@ def plot_moves_histogram_multi(results, eps=1.0):
     )
     fig.update_layout(
         xaxis_title="Move type",
-        yaxis_title="Log count",
+        yaxis_title="log10(count + 1)",
         height=300,
         margin=dict(l=0, r=0, t=30, b=0),
     )

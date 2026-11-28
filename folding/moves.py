@@ -1,102 +1,155 @@
-import random
+def _build_rotations():
+    """The 24 proper rotations of the cube as integer 3x3 matrices."""
+    def mul(a, b):
+        return tuple(
+            tuple(sum(a[i][k] * b[k][j] for k in range(3)) for j in range(3))
+            for i in range(3)
+        )
 
-PIVOT_P = 0.25  # Probability of attempting a pivot move
-CRANKSHAFT_P = 0.5 # Probability of attempting a crankshaft move
+    identity = ((1, 0, 0), (0, 1, 0), (0, 0, 1))
+    generators = [
+        ((1, 0, 0), (0, 0, -1), (0, 1, 0)),   # 90 degrees about x
+        ((0, 0, 1), (0, 1, 0), (-1, 0, 0)),   # 90 degrees about y
+        ((0, -1, 0), (1, 0, 0), (0, 0, 1)),   # 90 degrees about z
+    ]
+    seen = {identity}
+    frontier = [identity]
+    while frontier:
+        nxt = []
+        for m in frontier:
+            for g in generators:
+                p = mul(g, m)
+                if p not in seen:
+                    seen.add(p)
+                    nxt.append(p)
+        frontier = nxt
+    assert len(seen) == 24
+    return sorted(m for m in seen if m != identity)
 
-def set_probabilities(p, c):
-    """Set the global probability of attempting pivot and crankshaft moves."""
-    global PIVOT_P
-    PIVOT_P = float(p)
-    global CRANKSHAFT_P
-    CRANKSHAFT_P = float(c)
+ROTATIONS = _build_rotations()  # 23 non-identity rotations; the set is closed under inverse
+
+UNIT_VECTORS = [(1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1)]
+
+def _add(a, b):
+    return (a[0] + b[0], a[1] + b[1], a[2] + b[2])
+
+def _sub(a, b):
+    return (a[0] - b[0], a[1] - b[1], a[2] - b[2])
+
+def _apply(matrix, v):
+    return tuple(sum(matrix[i][j] * v[j] for j in range(3)) for i in range(3))
 
 def are_adjacent(pos1, pos2):
-    """Check if two lattice positions are adjacent."""
-    dx = abs(pos1[0] - pos2[0])
-    dy = abs(pos1[1] - pos2[1])
-    dz = abs(pos1[2] - pos2[2])
-    return dx + dy + dz == 1 # only face-adjacent positions
+    """Check if two lattice positions are face-adjacent."""
+    return sum(abs(a - b) for a, b in zip(pos1, pos2)) == 1
 
-def get_possible_moves(chain):
-    """Get all valid moves for the chain at current conformation."""
-    moves = []
+def _free(lattice, pos, moving):
+    """A site is free if empty or occupied only by a residue that is itself moving."""
+    cube = lattice.get_cube(pos)
+    return cube is None or cube.index in moving
+
+def choose_move_type(rng, pivot_p, crankshaft_p):
+    """Pick 'pivot', 'crankshaft' or 'local' (end/corner)."""
+    w_pivot = max(0.0, float(pivot_p))
+    w_crank = max(0.0, float(crankshaft_p))
+    w_local = max(0.0, 1.0 - w_pivot - w_crank)
+    r = rng.random() * (w_pivot + w_crank + w_local)
+    if r < w_pivot:
+        return "pivot"
+    if r < w_pivot + w_crank:
+        return "crankshaft"
+    return "local"
+
+def _propose_local(chain, rng):
     residues = chain.residues
     lattice = chain.lattice
     n = len(residues)
+    if n < 2:
+        return "end", None
+    i = rng.randrange(n)
 
-    # End moves: move the first or last residue
-    if n >= 2:
-        for end_index in [0, n - 1]:
-            cube = residues[end_index]
-            neighbor_index = 1 if end_index == 0 else n - 2
-            bonded_neighbor = residues[neighbor_index]
+    if i == 0 or i == n - 1:
+        bonded = residues[1] if i == 0 else residues[n - 2]
+        current = residues[i].position
+        sites = [
+            _add(bonded.position, v) for v in UNIT_VECTORS
+            if _add(bonded.position, v) != current
+        ]
+        pos = rng.choice(sites)
+        if lattice.is_occupied(pos):
+            return "end", None
+        return "end", {"type": "end", "cube_indices": [i], "new_positions": [pos]}
 
-            for pos in lattice.get_neighbours(cube.position):
-                if lattice.is_occupied(pos):
-                    continue
-                # only require adjacency to bonded neighbour
-                if are_adjacent(pos, bonded_neighbor.position):
-                    moves.append({
-                        "type": "end",
-                        "cube_indices": [cube.index],
-                        "new_positions": [pos]
-                    })
+    prev_pos = residues[i - 1].position
+    cur = residues[i].position
+    next_pos = residues[i + 1].position
+    pos = _sub(_add(prev_pos, next_pos), cur)
+    if pos == cur or lattice.is_occupied(pos):  # collinear bonds, or target occupied
+        return "corner", None
+    return "corner", {"type": "corner", "cube_indices": [i], "new_positions": [pos]}
 
-    # Corner moves: move interior residue diagonally if adjacent to previous and next
-    for cube in residues[1:-1]:
-        prev_cube = residues[cube.index - 1]
-        next_cube = residues[cube.index + 1]
+def _propose_crankshaft(chain, rng):
+    residues = chain.residues
+    lattice = chain.lattice
+    n = len(residues)
+    if n < 4:
+        return None
+    i = rng.randrange(1, n - 2)  # residues i and i+1 move; i-1 and i+2 are anchors
+    a = residues[i - 1].position
+    b = residues[i].position
+    c = residues[i + 1].position
+    d = residues[i + 2].position
+    axis = _sub(d, a)
+    if sum(abs(x) for x in axis) != 1:  # anchors must be adjacent (U shape)
+        return None
+    u = _sub(b, a)
+    if _sub(c, d) != u:  # guaranteed for a valid chain
+        return None
+    perpendicular = [
+        v for v in UNIT_VECTORS
+        if sum(x * y for x, y in zip(v, axis)) == 0 and v != u
+    ]  # three alternative sideways directions (90, 180, 270 degrees)
+    v = rng.choice(perpendicular)
+    new_b, new_c = _add(a, v), _add(d, v)
+    moving = {i, i + 1}
+    if not (_free(lattice, new_b, moving) and _free(lattice, new_c, moving)):
+        return None
+    return {"type": "crankshaft", "cube_indices": [i, i + 1], "new_positions": [new_b, new_c]}
 
-        for pos in lattice.get_neighbours(cube.position):
-            if lattice.is_occupied(pos):
-                continue
-            # allow move if adjacent to at least one neighbour
-            if are_adjacent(prev_cube.position, pos) and are_adjacent(next_cube.position, pos):
-                moves.append({
-                    "type": "corner",
-                    "cube_indices": [cube.index],
-                    "new_positions": [pos]
-                })
+def _propose_pivot(chain, rng):
+    residues = chain.residues
+    lattice = chain.lattice
+    n = len(residues)
+    if n < 3:
+        return None
+    i = rng.randrange(1, n - 1)
+    indices = list(range(i + 1, n)) if rng.random() < 0.5 else list(range(0, i))
+    rotation = rng.choice(ROTATIONS)
+    centre = residues[i].position
+    moving = set(indices)
+    new_positions = []
+    for idx in indices:
+        pos = _add(centre, _apply(rotation, _sub(residues[idx].position, centre)))
+        if not _free(lattice, pos, moving):
+            return None
+        new_positions.append(pos)
+    return {"type": "pivot", "cube_indices": indices, "new_positions": new_positions}
 
-    # Pivot moves: rotate a subchain around a pivot point
-    if random.random() < PIVOT_P:
-        for pivot_index in range(1, n - 1):
-            downstream = residues[pivot_index + 1:]
-            if not downstream:
-                continue
-
-            rotated_positions = rotate_subchain(
-                residues[pivot_index],
-                downstream,
-                lattice
-            )
-
-            if rotated_positions:
-                moves.append({
-                    "type": "pivot",
-                    "cube_indices": [c.index for c in downstream],
-                    "new_positions": rotated_positions
-                })
-    
-    # Crankshaft moves: rotate two consecutive interior residues
-    if random.random() < CRANKSHAFT_P:
-        for i in range(1, n - 2):
-            new_positions = crankshaft_positions(chain, i, lattice)
-            if new_positions:
-                moves.append({
-                    "type": "crankshaft",
-                    "cube_indices": [i, i + 1],
-                    "new_positions": new_positions
-                })
-
-    return moves
+def propose_move(chain, rng, pivot_p=0.25, crankshaft_p=0.5):
+    """Propose one random move. Returns (move_type, move_or_None)."""
+    kind = choose_move_type(rng, pivot_p, crankshaft_p)
+    if kind == "pivot":
+        return "pivot", _propose_pivot(chain, rng)
+    if kind == "crankshaft":
+        return "crankshaft", _propose_crankshaft(chain, rng)
+    return _propose_local(chain, rng)
 
 def apply_move(chain, move):
     """Apply a move to the chain and update lattice occupancy."""
     lattice = chain.lattice
     indices = move["cube_indices"]
 
-    # Remove old positions from lattice
+    # Remove old positions from lattice first 
     for idx in indices:
         lattice.remove_cube(chain.residues[idx])
 
@@ -104,81 +157,3 @@ def apply_move(chain, move):
     for idx, pos in zip(indices, move["new_positions"]):
         chain.residues[idx].set_position(pos)
         lattice.add_cube(chain.residues[idx])
-
-def rotate(v, axis):
-    """Rotate a vector around a given axis (0=x,1=y,2=z)."""
-    x, y, z = v
-    if axis == 0:
-        return (x, -z, y)
-    elif axis == 1:
-        return (z, y, -x)
-    else:
-        return (-y, x, z)
-
-def rotate_subchain(pivot_cube, subchain, lattice):
-    """Rotate a subchain around pivot_cube."""
-    vectors = []
-    prev = pivot_cube.position
-    # Compute relative vectors from pivot
-    for cube in subchain:
-        vectors.append((
-            cube.position[0] - prev[0],
-            cube.position[1] - prev[1],
-            cube.position[2] - prev[2]
-        ))
-        prev = cube.position
-
-    axis = random.choice([0, 1, 2]) # choose random rotation axis
-    rotated_vectors = [rotate(v, axis) for v in vectors]
-
-    # Compute new absolute positions
-    positions = []
-    current = pivot_cube.position
-    for v in rotated_vectors:
-        next_pos = (
-            current[0] + v[0],
-            current[1] + v[1],
-            current[2] + v[2]
-        )
-        if lattice.is_occupied(next_pos):
-            return None # invalid move due to overlap
-        positions.append(next_pos)
-        current = next_pos
-
-    return positions
-
-def crankshaft_positions(chain, i, lattice):
-    """Attempt a crankshaft move on residues i and i+1."""
-    residues = chain.residues
-
-    a = residues[i - 1].position
-    b = residues[i].position
-    c = residues[i + 1].position
-    d = residues[i + 2].position
-
-    # Endpoints must be adjacent (axis length = 2)
-    if not are_adjacent(a, d):
-        return None
-
-    # Vector directions
-    vb = (b[0] - a[0], b[1] - a[1], b[2] - a[2])
-    vc = (c[0] - d[0], c[1] - d[1], c[2] - d[2])
-
-    axis = random.choice([0, 1, 2])
-
-    vb_rot = rotate(vb, axis)
-    vc_rot = rotate(vc, axis)
-
-    new_b = (a[0] + vb_rot[0], a[1] + vb_rot[1], a[2] + vb_rot[2])
-    new_c = (d[0] + vc_rot[0], d[1] + vc_rot[1], d[2] + vc_rot[2])
-
-    # Must preserve chain connectivity
-    if not (are_adjacent(new_b, new_c)):
-        return None
-
-    # Must not overlap lattice
-    for pos in (new_b, new_c):
-        if lattice.is_occupied(pos):
-            return None
-
-    return [new_b, new_c]

@@ -1,88 +1,79 @@
-import math
-import random
 import copy
+import math
 
-from folding.moves import get_possible_moves, apply_move
+from folding.moves import propose_move, apply_move
 
-def relax_chain(chain, lattice, energy_model, n_steps=1000, T_start=2.0, T_end=0.5):
-    """Metropolis Monte Carlo iteration, returning the complete trajectory"""
+def relax_chain(
+    chain,
+    lattice,
+    energy_model,
+    rng,
+    n_steps=1000,
+    T_start=2.0,
+    T_end=0.5,
+    pivot_p=0.25,
+    crankshaft_p=0.5,
+):
+    """Metropolis Monte Carlo with exponential (geometric) annealing."""
+    if n_steps < 1:
+        raise ValueError("n_steps must be at least 1.")
+    if T_start <= 0 or T_end <= 0:
+        raise ValueError("Temperatures must be positive.")
+
     trajectory = []
 
-    min_energy = float("inf")
-    best_structure = None
-
-    # Compute initial energies for the starting conformation once.
-    old_energies = energy_model.compute_local_energies(chain)
-    old_energy = energy_model.compute_total_energy(old_energies)
+    old_energy = energy_model.compute_total_energy(energy_model.compute_local_energies(chain))
+    best_energy = old_energy
+    best_chain = copy.deepcopy(chain)  # the starting conformation is a candidate too
+    ratio = T_end / T_start
 
     for step in range(n_steps):
-        # Exponential annealing
-        temperature = T_start * (T_end / T_start) ** (step / (n_steps - 1))
+        fraction = step / (n_steps - 1) if n_steps > 1 else 0.0
+        temperature = T_start * ratio ** fraction
 
-        # Generate all valid moves
-        moves = get_possible_moves(chain)
-        if not moves:
+        move_type, move = propose_move(chain, rng, pivot_p, crankshaft_p)
+        if move is None:
             trajectory.append({
                 "step": step,
                 "temperature": temperature,
-                "delta_E": 0,
+                "delta_E": 0.0,
                 "accepted": False,
-                "move_type": None,
+                "valid": False,
+                "move_type": move_type,
                 "total_energy": old_energy,
-                "total_moves": 0,
             })
             continue
-        num_moves = len(moves)
 
-        # Pick a random move
-        move = random.choice(moves)
+        # Save old positions for rollback, then apply the move
         affected = move["cube_indices"]
-
-        # Save old positions for rollback
         old_positions = {i: chain.residues[i].position for i in affected}
-
-        # Apply move
         apply_move(chain, move)
 
-        # Compute energies after move
-        new_energies = energy_model.compute_local_energies(chain)
-        new_energy = energy_model.compute_total_energy(new_energies)
-
+        new_energy = energy_model.compute_total_energy(energy_model.compute_local_energies(chain))
         delta_E = new_energy - old_energy
 
-        accepted = True
-        if delta_E > 0:
-            if random.random() >= math.exp(-delta_E / temperature):
-                accepted = False
-                # Roll back
-                for idx, pos in old_positions.items():
-                    lattice.remove_cube(chain.residues[idx])
-                    chain.residues[idx].set_position(pos)
-                    lattice.add_cube(chain.residues[idx])
-
-                total_energy = old_energy
-        else:
-            total_energy = new_energy
-
-        # If move was accepted, update reference energies for next step.
+        accepted = delta_E <= 0 or rng.random() < math.exp(-delta_E / temperature)
         if accepted:
-            old_energies = new_energies
             old_energy = new_energy
+            if old_energy < best_energy:
+                best_energy = old_energy
+                best_chain = copy.deepcopy(chain)
+        else:
+            # Roll back: free all moved sites first, then restore
+            for idx in affected:
+                lattice.remove_cube(chain.residues[idx])
+            for idx, pos in old_positions.items():
+                chain.residues[idx].set_position(pos)
+                lattice.add_cube(chain.residues[idx])
 
-        # Track lowest-energy structure
-        if total_energy < min_energy:
-            min_energy = total_energy
-            best_structure = copy.deepcopy(chain)
-
-        # Log step info
         trajectory.append({
             "step": step,
             "temperature": temperature,
             "delta_E": delta_E,
             "accepted": accepted,
-            "move_type": move["type"],
-            "total_energy": total_energy,
-            "total_moves": num_moves,
+            "valid": True,
+            "move_type": move_type,
+            "total_energy": old_energy,  # energy of the current chain after this step
         })
 
-    return trajectory, best_structure
+    return trajectory, best_chain

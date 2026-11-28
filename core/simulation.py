@@ -6,55 +6,52 @@ from model.chain import PeptideChain
 from model.lattice import Lattice
 from folding.energy import EnergyModel
 from folding.relax import relax_chain
-from folding.moves import set_probabilities, PIVOT_P, CRANKSHAFT_P
 
 def run_simulation(
     sequence,
     residue_props,
     steps,
     seed,
-    run_id=None,
-    # Temperature / annealing
+    run_id=0,
     T_start=2.0,
     T_end=0.5,
-    # Energy model parameters
     alpha=0.2,
     eps_HH=1.0,
     eps_HP=0.3,
     eps_PP=0.1,
     eps_Q=1.0,
-    # Monte Carlo move settings
-    pivot_p=None,
-    crankshaft_p=None
+    pivot_p=0.25,
+    crankshaft_p=0.5,
 ):
     """
     Run a single Monte Carlo simulation.
+
+    ``run_id`` is a 0-based run index. Each (seed, run_id) pair gets its own
+    random generator, so runs never share a stream and run 0 of a multi-run
+    experiment is identical to a single run with the same seed.
+
     Returns a dictionary with simulation results including:
-    - final_energy, min_energy
-    - move_counts
+    - initial_energy, final_energy, min_energy
+    - move_counts (accepted moves by type)
     - runtime
-    - structure
+    - structure (lowest-energy conformation)
+    - best_step (positions and local energies of that conformation)
     - trajectory
-    - contact_graph
     """
-    if run_id is not None:
-        random.seed(seed + run_id)
-        run_tag = f"run_{run_id}"
-    else:
-        random.seed(seed)
-        run_tag = None
+    steps = int(steps)
+    if steps < 1:
+        raise ValueError("steps must be at least 1.")
+    if T_start <= 0 or T_end <= 0:
+        raise ValueError("Temperatures must be positive.")
+
+    rng = random.Random(f"{seed}:{run_id}")
+    run_tag = f"run_{run_id + 1}"
 
     start_time = time.time()
 
     lattice = Lattice()
     chain = PeptideChain(residue_props=residue_props, lattice=lattice)
     chain.initialize_linear(sequence)
-
-    # Allow runtime control of pivot move probability
-    if pivot_p is not None:
-        set_probabilities(pivot_p, crankshaft_p)
-    else:
-        set_probabilities(PIVOT_P, CRANKSHAFT_P)
 
     energy_model = EnergyModel(
         alpha=alpha,
@@ -63,19 +60,26 @@ def run_simulation(
         eps_PP=eps_PP,
         eps_Q=eps_Q,
     )
+    initial_energy = energy_model.compute_total_energy(
+        energy_model.compute_local_energies(chain)
+    )
+
     trajectory, best_chain = relax_chain(
         chain,
         lattice,
         energy_model,
+        rng,
         n_steps=steps,
         T_start=T_start,
         T_end=T_end,
+        pivot_p=pivot_p,
+        crankshaft_p=crankshaft_p,
     )
 
     # Best (lowest-energy) conformation structure
     structure = best_chain.get_structure()
 
-    # Snapshot of the best conformation for visualization (single step)
+    # Snapshot of the best conformation for visualization
     best_local_energies = energy_model.compute_local_energies(best_chain)
     best_positions = [
         {
@@ -92,22 +96,17 @@ def run_simulation(
     }
     runtime = time.time() - start_time
 
-    move_types = []
-    for step in trajectory:
-        if not step.get("accepted", False):
-            continue
-        move_type = step.get("move_type")
-        if move_type is None:
-            continue  # skip no-move steps
-        move_types.append(move_type)
-    move_counts = Counter(move_types)
+    move_counts = Counter(
+        step["move_type"] for step in trajectory if step["accepted"]
+    )
 
-    total_energy = trajectory[-1]["total_energy"]
-    min_energy = min(step["total_energy"] for step in trajectory)
+    final_energy = trajectory[-1]["total_energy"]
+    min_energy = energy_model.compute_total_energy(best_local_energies)
 
     return {
         "run_tag": run_tag,
-        "final_energy": total_energy,
+        "initial_energy": initial_energy,
+        "final_energy": final_energy,
         "min_energy": min_energy,
         "move_counts": dict(move_counts),
         "runtime": runtime,

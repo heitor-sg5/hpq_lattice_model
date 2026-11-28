@@ -1,34 +1,33 @@
-import matplotlib.pyplot as plt
+from matplotlib.figure import Figure
 from scipy.cluster.hierarchy import linkage, dendrogram
 from scipy.spatial.distance import pdist
 import plotly.graph_objects as go
 
-from model.lattice import Lattice
 from analytics.contacts import (
     build_contact_graph,
     consensus_contact_graph,
     contact_frequency_matrix,
 )
 
+def _contact_matrix(results, sequence):
+    graphs = [build_contact_graph(r["structure"]) for r in results]
+    consensus = consensus_contact_graph(graphs)
+    return contact_frequency_matrix(consensus, len(sequence))
+
 def contact_heatmap_from_runs(results, sequence):
-    """Create contact frequency heatmap from multiple runs."""
+    """Heatmap of how often each residue pair is in contact in the lowest-energy structures."""
     if not results:
         return None
 
-    lattice = Lattice()
-    graphs = []
-    for r in results:
-        structure = r["structure"]
-        graphs.append(build_contact_graph(structure, lattice))
-
-    consensus = consensus_contact_graph(graphs)
-    matrix = contact_frequency_matrix(consensus, len(sequence))
+    matrix = _contact_matrix(results, sequence)
 
     fig = go.Figure(
         data=go.Heatmap(
             z=matrix,
             colorscale="Viridis",
-            colorbar=dict(title="Contact frequency"),
+            zmin=0.0,
+            zmax=1.0,
+            colorbar=dict(title="Fraction of runs"),
         )
     )
     fig.update_layout(
@@ -39,37 +38,21 @@ def contact_heatmap_from_runs(results, sequence):
     )
     return fig
 
-def cladogram_from_runs(results, sequence):
-    """Create cladogram (dendrogram) from contact patterns."""
-    if not results:
+def contact_dendrogram_from_runs(results, sequence):
+    """Hierarchical clustering (average linkage, Euclidean) of residues by contact profile."""
+    if not results or len(sequence) < 2:
         return None
 
-    # Need at least two residues for a meaningful dendrogram
-    if len(sequence) < 2:
-        return None
+    matrix = _contact_matrix(results, sequence)
+    if not matrix.any():
+        return None  # no contacts: every residue has the same (empty) profile
 
-    lattice = Lattice()
-    graphs = []
-    for r in results:
-        structure = r["structure"]
-        graphs.append(build_contact_graph(structure, lattice))
-
-    consensus = consensus_contact_graph(graphs)
-    matrix = contact_frequency_matrix(consensus, len(sequence))
-
-    # Hierarchical clustering
-    try:
-        dist = pdist(matrix, metric="correlation")
-        if dist.size == 0:
-            return None
-        Z = linkage(dist, method="average")
-    except Exception:
-        # If clustering fails due to degenerate distances, skip plotting
-        return None
+    Z = linkage(pdist(matrix, metric="euclidean"), method="average")
 
     labels = [f"{aa}{i}" for i, aa in enumerate(sequence)]
-    fig, ax = plt.subplots(figsize=(4, 5))
+    fig = Figure(figsize=(4, 5))
+    ax = fig.subplots()
     dendrogram(Z, orientation="right", labels=labels, ax=ax, leaf_font_size=8)
-    ax.set_xlabel("Distance")
-    plt.tight_layout()
+    ax.set_xlabel("Euclidean distance between contact profiles")
+    fig.tight_layout()
     return fig

@@ -6,16 +6,23 @@ class PeptideChain:
         self.residue_props = residue_props
         self.lattice = lattice
 
-    # Initialize chain in a zigzag configuration along x-axis.
+    # Initialize chain as a straight line along the x-axis.
     def initialize_linear(self, sequence):
         for i, aa in enumerate(sequence):
             properties = self.residue_props.get(aa)
             if properties is None:
                 raise ValueError(f"Unknown amino acid: {aa}")
-            pos = (i, i % 2, 0) # zigzag pattern of y alternating 0/1 (x increases linearly)
+            pos = (i, 0, 0)
             cube = Cube(index=i, aa=aa, properties=properties, position=pos)
             self.residues.append(cube)
             self.lattice.add_cube(cube)
+
+    def bonds_valid(self):
+        """True if every pair of sequential residues is face-adjacent."""
+        return all(
+            sum(abs(a - b) for a, b in zip(r1.position, r2.position)) == 1
+            for r1, r2 in zip(self.residues, self.residues[1:])
+        )
 
     def get_cube_at(self, position):
         for cube in self.residues:

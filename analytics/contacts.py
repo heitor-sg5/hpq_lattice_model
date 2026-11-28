@@ -2,26 +2,24 @@ import itertools
 from collections import defaultdict
 import numpy as np
 
-def build_contact_graph(structure, lattice):
-    """
-    Build a contact graph from a final folded structure.
-    Nodes are residue indexes, edges are non-bonded nearest neighbours.
-    """
+def build_contact_graph(structure):
+    """Build a contact graph from a folded structure."""
     residues = structure["residues"]
     positions = {r["index"]: (r["x"], r["y"], r["z"]) for r in residues}
     graph = {}
 
     # Check all unordered residue pairs
-    for i, j in itertools.combinations(positions.keys(), 2):
+    for i, j in itertools.combinations(sorted(positions), 2):
         if abs(i - j) <= 1:
             continue  # skip covalently bonded neighbours
-        # Add edge if residues occupy neighbouring lattice sites
-        if positions[j] in lattice.get_neighbours(positions[i]):
+        # Contact if residues occupy face-adjacent lattice sites
+        distance = sum(abs(a - b) for a, b in zip(positions[i], positions[j]))
+        if distance == 1:
             graph[(i, j)] = 1.0  # binary contact
     return graph
 
 def consensus_contact_graph(graphs):
-    """Compute a consensus contact graph across multiple independent runs."""
+    """Fraction of structures (one per run) in which each contact is present."""
     consensus = defaultdict(float)
     # Count contact occurrences across runs
     for g in graphs:
@@ -36,7 +34,7 @@ def consensus_contact_graph(graphs):
 def contact_frequency_matrix(consensus, n_residues):
     """Convert a contact graph into a symmetric contact-frequency matrix."""
     M = np.zeros((n_residues, n_residues))
-    # Matrix entry (i, j) = probability that residues i and j are in contact
+    # Matrix entry (i, j) = fraction of structures in which residues i and j are in contact
     for (i, j), w in consensus.items():
         M[i, j] = w
         M[j, i] = w  # enforce symmetry

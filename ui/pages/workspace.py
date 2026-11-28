@@ -12,32 +12,17 @@ def get_best_step_for_run(result):
     Return a step-like dict representing the lowest-energy conformation
     for a given run.
     """
-    best_step = result.get("best_step")
-    if best_step is not None:
-        return best_step
-
-    trajectory = result.get("trajectory", [])
-    if not trajectory:
-        return None
-    return min(trajectory, key=lambda s: s["total_energy"])
+    return result.get("best_step")
 
 def workspace():
     """Render main workspace with simulation controls and visualization."""
-    if not st.session_state.get("results"):
-        # First entry into workspace (run an initial simulation)
-        residue_props = load_residue_props()
-        run_simulations(residue_props)
-
     residue_props = load_residue_props()
 
-    st.markdown(
-        """
-        <div style="position: sticky; top: 0; z-index: 100; background-color: white;">
-        """,
-        unsafe_allow_html=True,
-    )
+    if not st.session_state.get("results"):
+        # First entry into workspace (run an initial simulation)
+        run_simulations(residue_props)
+
     toolbar(residue_props)
-    st.markdown("</div>", unsafe_allow_html=True)
 
     cols = st.columns([1.2, 3, 1.5])
 
@@ -53,12 +38,12 @@ def workspace():
     current_result = results[current_run_idx]
 
     with cols[1]:
-        color_mode = st.segmented_control(
+        color_mode = st.radio(
             "Coloring",
             options=["Hydrophobicity", "Local energy", "Charge"],
-            default=st.session_state.get("color_mode", "Hydrophobicity"),
+            horizontal=True,
+            key="color_mode",
         )
-        st.session_state["color_mode"] = color_mode
 
         best_step = get_best_step_for_run(current_result)
         if best_step is not None:
@@ -68,10 +53,10 @@ def workspace():
                 sequence=st.session_state.get("sequence", ""),
                 color_mode=color_mode,
             )
-            st.plotly_chart(fig, use_container_width=True)
+            st.plotly_chart(fig)
             st.caption("Showing lowest-energy conformation for the selected run.")
         else:
-            st.info("No trajectory recorded for this run.")
+            st.info("No conformation recorded for this run.")
 
     with cols[2]:
         analytics_panel()

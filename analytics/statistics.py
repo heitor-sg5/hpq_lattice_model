@@ -1,20 +1,24 @@
 import numpy as np
 import pandas as pd
 
+def _min_step(traj, min_energy):
+    """First step at which the trajectory reaches min_energy """
+    for s in traj:
+        if s["total_energy"] <= min_energy + 1e-9:
+            return s["step"]
+    return "initial"
+
 def compute_statistics_table(results, sequence):
     """Compute useful statistics for display."""
     stats_data = []
-    
+
     if len(results) == 1:
         r = results[0]
         traj = r["trajectory"]
-        initial_energy = traj[0]["total_energy"] if traj else 0.0
+        initial_energy = r["initial_energy"]
         final_energy = r["final_energy"]
         min_energy = r["min_energy"]
-        min_step = None
-        if traj:
-            min_entry = min(traj, key=lambda s: s["total_energy"])
-            min_step = min_entry["step"]
+        min_step = _min_step(traj, min_energy)
         acceptance_rate = sum(1 for s in traj if s.get("accepted", False)) / len(traj) if traj else 0.0
         
         stats_data.append({
@@ -65,23 +69,13 @@ def compute_statistics_table(results, sequence):
         final_energies = [r["final_energy"] for r in results]
         best_final_idx = int(np.argmin(final_energies))
         best_final_run = best_final_idx + 1
-        best_final_traj = trajectories[best_final_idx]
-        best_final_step = best_final_traj[-1]["step"] if best_final_traj else None
 
         min_energies = [r["min_energy"] for r in results]
-        best_min_energy = np.inf
-        best_min_run = None
-        best_min_step = None
-        for run_idx, traj in enumerate(trajectories):
-            if not traj:
-                continue
-            min_entry = min(traj, key=lambda s: s["total_energy"])
-            if min_entry["total_energy"] < best_min_energy:
-                best_min_energy = min_entry["total_energy"]
-                best_min_run = run_idx + 1
-                best_min_step = min_entry["step"]
+        best_min_idx = int(np.argmin(min_energies))
+        best_min_run = best_min_idx + 1
+        best_min_step = _min_step(trajectories[best_min_idx], min_energies[best_min_idx])
 
-        initial_energies = [t[0]["total_energy"] if t else 0.0 for t in trajectories]
+        initial_energies = [r["initial_energy"] for r in results]
         energy_changes = [fe - ie for fe, ie in zip(final_energies, initial_energies)]
         
         acceptance_rates = []
@@ -116,7 +110,7 @@ def compute_statistics_table(results, sequence):
         })
         stats_data.append({
             "Metric": "Best final energy",
-            "Value": f"{np.min(final_energies):.3f} (Run: {best_final_run}, Step: {best_final_step})",
+            "Value": f"{np.min(final_energies):.3f} (Run: {best_final_run})",
         })
         stats_data.append({
             "Metric": "Mean minimum energy",

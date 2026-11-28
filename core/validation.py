@@ -3,7 +3,9 @@ def validate_sequence(seq, residue_props):
     seq = seq.strip().upper()
     if not seq:
         return "Sequence cannot be empty."
-    unknown = {aa for aa in seq if aa not in residue_props}
+    if len(seq) < 2:
+        return "Sequence must contain at least 2 residues."
+    unknown = sorted({aa for aa in seq if aa not in residue_props})
     if unknown:
-        return f"Unknown residue types in sequence: {', '.join(sorted(unknown))}"
+        return "Unknown residue types in sequence: " + ", ".join(repr(a) for a in unknown)
     return None
