@@ -22,6 +22,8 @@ def run_simulation(
     eps_Q=1.0,
     pivot_p=0.25,
     crankshaft_p=0.5,
+    sample_frac=0.5,
+    sample_every=10,
 ):
     """
     Run a single Monte Carlo simulation.
@@ -30,12 +32,16 @@ def run_simulation(
     random generator, so runs never share a stream and run 0 of a multi-run
     experiment is identical to a single run with the same seed.
 
+    Set T_end equal to T_start for a fixed-temperature (equilibrium) run.
+
     Returns a dictionary with simulation results including:
     - initial_energy, final_energy, min_energy
+    - min_step (step at which the lowest energy was first reached; None = starting chain)
     - move_counts (accepted moves by type)
     - runtime
     - structure (lowest-energy conformation)
     - best_step (positions and local energies of that conformation)
+    - ensemble (contact frequencies and energies sampled in the last part of the run)
     - trajectory
     """
     steps = int(steps)
@@ -64,7 +70,7 @@ def run_simulation(
         energy_model.compute_local_energies(chain)
     )
 
-    trajectory, best_chain = relax_chain(
+    trajectory, best_chain, ensemble = relax_chain(
         chain,
         lattice,
         energy_model,
@@ -74,6 +80,8 @@ def run_simulation(
         T_end=T_end,
         pivot_p=pivot_p,
         crankshaft_p=crankshaft_p,
+        sample_frac=sample_frac,
+        sample_every=sample_every,
     )
 
     # Best (lowest-energy) conformation structure
@@ -102,15 +110,21 @@ def run_simulation(
 
     final_energy = trajectory[-1]["total_energy"]
     min_energy = energy_model.compute_total_energy(best_local_energies)
+    # first step at which the best conformation was reached
+    min_step = next(
+        (s["step"] for s in trajectory if s["total_energy"] <= min_energy + 1e-9), None
+    )
 
     return {
         "run_tag": run_tag,
         "initial_energy": initial_energy,
         "final_energy": final_energy,
         "min_energy": min_energy,
+        "min_step": min_step,
         "move_counts": dict(move_counts),
         "runtime": runtime,
         "structure": structure,
         "best_step": best_step,
+        "ensemble": ensemble,
         "trajectory": trajectory
     }

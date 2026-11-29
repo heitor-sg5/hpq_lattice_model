@@ -8,6 +8,25 @@ def _min_step(traj, min_energy):
             return s["step"]
     return "initial"
 
+def _ensemble_rows(results):
+    """Rows describing the energies sampled in the last part of each run (pooled over runs)."""
+    energies = np.concatenate([np.asarray(r["ensemble"]["energies"], dtype=float) for r in results])
+    e = results[0]["ensemble"]
+    if abs(e["T_first"] - e["T_last"]) < 1e-12:
+        window = f"fixed T = {e['T_first']:.3g}"
+    else:
+        window = f"T {e['T_first']:.3g} → {e['T_last']:.3g}"
+    return [
+        {
+            "Metric": "Sampled energy (mean ± std)",
+            "Value": f"{energies.mean():.3f} ± {energies.std():.3f}",
+        },
+        {
+            "Metric": "Sampling window",
+            "Value": f"{len(energies)} samples, {window}",
+        },
+    ]
+
 def compute_statistics_table(results, sequence):
     """Compute useful statistics for display."""
     stats_data = []
@@ -49,6 +68,7 @@ def compute_statistics_table(results, sequence):
             "Metric": "Energy change",
             "Value": f"{final_energy - initial_energy:.3f}",
         })
+        stats_data.extend(_ensemble_rows(results))
         stats_data.append({
             "Metric": "Acceptance rate",
             "Value": f"{acceptance_rate:.1%}",
@@ -124,6 +144,7 @@ def compute_statistics_table(results, sequence):
             "Metric": "Mean energy change",
             "Value": f"{np.mean(energy_changes):.3f} ± {np.std(energy_changes):.3f}",
         })
+        stats_data.extend(_ensemble_rows(results))
         if acceptance_rates:
             stats_data.append({
                 "Metric": "Mean acceptance rate",

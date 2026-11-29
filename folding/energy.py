@@ -1,10 +1,16 @@
-def residue_class(cube):
+H_REF = 1.5  # mean hydrophobicity
+
+def classify(hydrophobicity, charge):
     """Classify a residue as 'Q' (charged), 'H' (hydrophobic) or 'P' (polar)."""
-    if cube.charge != 0:
+    if charge != 0:
         return "Q"
-    if cube.hydrophobicity > 0:
+    if hydrophobicity > 0:
         return "H"
     return "P"
+
+def residue_class(cube):
+    """Classify a residue as 'Q' (charged), 'H' (hydrophobic) or 'P' (polar)."""
+    return classify(cube.hydrophobicity, cube.charge)
 
 class EnergyModel:
     def __init__(self, alpha=0.2, eps_HH=1.0, eps_HP=0.3, eps_PP=0.1, eps_Q=1.0):
@@ -21,7 +27,9 @@ class EnergyModel:
             # opposite charges attract (-eps_Q), like charges repel (+eps_Q)
             return -self.eps_Q if a.charge * b.charge < 0 else self.eps_Q
         if ca == "H" and cb == "H":
-            return -self.eps_HH # favorable, energy decreases
+            # scaled by the mean hydrophobicity (Ile-Ile strongest, Ala-Ala weakest)
+            scale = (a.hydrophobicity + b.hydrophobicity) / (2 * H_REF)
+            return -self.eps_HH * scale # favorable, energy decreases
         if ca == "H" or cb == "H":
             return self.eps_HP # hydrophobic residue touching polar/charged: penalty
         if ca == "P" and cb == "P":

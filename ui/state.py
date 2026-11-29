@@ -8,5 +8,6 @@ def ensure_session_defaults():
     st.session_state.setdefault("results", [])
     st.session_state.setdefault("current_run_index", 0)
     st.session_state.setdefault("current_step_index", 0)
-    st.session_state.setdefault("color_mode", "Hydrophobicity")
+    st.session_state.setdefault("color_mode", "HPQ class")
+    st.session_state.setdefault("contact_source", "Sampled ensemble")
     st.session_state.setdefault("params", DEFAULT_PARAMS.copy())
