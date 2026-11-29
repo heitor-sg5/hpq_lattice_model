@@ -1,105 +1,129 @@
 # HPQ Lattice Protein Folding Model
 
-A small, interactive simulation of a coarse-grained protein on a cubic lattice. It combines:
-- **Metropolis Monte Carlo** sampling of chain conformations, with **simulated annealing**
-- A simple **HPQ energy model** (hydrophobic / polar / charged residues)
-- **Self-avoiding chains on a cubic lattice**, one bead per residue
-- A **Streamlit** interface to run, repeat and inspect simulations
+This tool implements a simplified lattice-based protein folding simulation using the HPQ model, combining:
+- **Monte Carlo sampling** with Metropolis acceptance and simulated annealing for conformational exploration
+- **HPQ energy model** incorporating hydrophobicity, polarity, and electrostatic interactions
+- **Cubic lattice constraints** for simplified spatial representation
+- **Interactive Streamlit UI** for running, repeating and inspecting simulations
 
-It is a teaching and exploration tool for lattice-model ideas. It does not predict real protein structures (see [Limitations](#limitations)).
-
-## Background
+## Biology/Chemistry Background
 
 ### What does this tool do?
 
-Proteins fold into three-dimensional structures that depend on their amino-acid sequence. Predicting a structure from sequence is hard because the number of possible conformations grows exponentially with chain length. Lattice models make the problem tractable by keeping only the essentials:
+Proteins fold into specific three-dimensional structures to perform their biological functions. The protein folding problem involves predicting how a linear sequence of amino acids adopts its native conformation. This is computationally challenging due to the vast conformational space.
 
-1. **Each residue is one bead** on a site of a cubic lattice; consecutive residues occupy neighbouring sites and no two residues share a site.
-2. **An energy function** rewards hydrophobic residues for clustering, charges for pairing, and penalises exposed hydrophobic residues.
-3. **Monte Carlo moves** change the conformation; the Metropolis rule accepts or rejects each move based on the energy change and a temperature.
-4. **Annealing** lowers the temperature during the run so the chain settles into low-energy conformations.
+This simulation uses a lattice model where:
+1. **Amino acids are placed on a cubic lattice**, one bead per residue, with simplified spatial constraints
+2. **Energy calculations drive folding** based on hydrophobic effects, polar interactions, and charges
+3. **Monte Carlo sampling explores conformations** using the Metropolis criterion
+4. **Temperature annealing** helps escape local minima to find lower-energy structures
 
-### Key concepts
+### Key Concepts
 
-- **Hydrophobic effect**: non-polar residues tend to cluster away from water, a major driving force of folding.
-- **Lattice model**: residues occupy discrete lattice points, which keeps the conformation space finite and cheap to explore.
-- **HPQ model**: residues are classed as Hydrophobic (H), Polar (P) or charged (Q).
-- **Metropolis algorithm**: accept a move with probability `min(1, exp(-ΔE/T))`.
-- **Simulated annealing**: slowly lowering `T` to find low-energy states. The output is an optimisation result, not an equilibrium ensemble.
+- **Hydrophobic effect**: Non-polar (hydrophobic) amino acids tend to cluster together away from water, driving protein folding
+- **Lattice models**: Simplified representations where amino acids occupy discrete lattice points, reducing computational complexity
+- **HPQ model**: Three-state model where amino acids are classified as Hydrophobic (H), Polar (P), or charged (Q)
+- **Monte Carlo methods**: Stochastic sampling techniques to explore conformational space
+- **Metropolis algorithm**: Acceptance criterion for moves based on energy differences and temperature
+- **Simulated annealing**: Lowering the temperature during a run to find low-energy states. The result is an optimisation, not an equilibrium ensemble
 
 ## Mathematics
 
-### Residue classes
+### Energy Model
 
-Each residue has a hydrophobicity score `H` (Kyte–Doolittle hydropathy divided by 2, `data/residues.json`) and a charge `q`. The class is decided in this order:
+The total energy $E$ of a conformation consists of two components:
 
-| Class | Rule | Residues |
-|---|---|---|
-| **Q** (charged) | `q ≠ 0` | R, K, H (+1); D, E (−1) |
-| **H** (hydrophobic) | `q = 0` and `H > 0` | A, C, F, I, L, M, V |
-| **P** (polar) | `q = 0` and `H ≤ 0` | G, N, P, Q, S, T, W, Y |
-
-Note that residue *letters* H, P and Q here are the amino acids histidine, proline and glutamine; the class labels H/P/Q are separate. The input box takes the 20 one-letter amino-acid codes only.
-
-### Energy model
+1. **Contact energy** ($E_{contact}$): Interactions between adjacent residues
+2. **Solvent exposure energy** ($E_{solvent}$): Penalty for hydrophobic residues exposed to solvent
 
 $$E = E_{contact} + E_{solvent}$$
 
-**Contact energy.** For every pair of residues that sit on neighbouring lattice sites and are not sequence neighbours (`|i − j| > 1`), each such contact is counted once:
+#### Contact Energy
 
-| Pair | Energy |
+For each pair of non-sequential residues $(i,j)$, with $|i - j| > 1$, on neighbouring lattice sites (each contact is counted once):
+
+| Contact | Energy |
 |---|---|
-| H–H | $-\epsilon_{HH}$ |
-| H–P or H–Q | $+\epsilon_{HP}$ |
-| P–P | $-\epsilon_{PP}$ |
-| Q–Q, opposite charge | $-\epsilon_{Q}$ |
-| Q–Q, same charge | $+\epsilon_{Q}$ |
-| P–Q | 0 |
+| Hydrophobic-hydrophobic | $E_{HH} = -\epsilon_{HH}\,\dfrac{H_i + H_j}{2\,H_{ref}}$ (favorable) |
+| Hydrophobic-polar or hydrophobic-charged | $E_{HP} = +\epsilon_{HP}$ (unfavorable) |
+| Polar-polar | $E_{PP} = -\epsilon_{PP}$ (favorable) |
+| Opposite charge | $E_{QQ} = -\epsilon_Q$ (favorable) |
+| Same charge | $E_{QQ} = +\epsilon_Q$ (unfavorable) |
+| Polar-charged | 0 |
 
-Defaults: $\epsilon_{HH} = 1.0$, $\epsilon_{HP} = 0.3$, $\epsilon_{PP} = 0.1$, $\epsilon_Q = 1.0$.
+Where $\epsilon_{HH} = 1.0$, $\epsilon_{HP} = 0.3$, $\epsilon_{PP} = 0.1$, $\epsilon_Q = 1.0$.
 
-**Solvent exposure energy.** For each hydrophobic residue ($H > 0$):
+$H_i$ is the hydrophobicity score of residue $i$ and $H_{ref} = 1.5$ is the mean score of the hydrophobic residues, so the hydrophobic-hydrophobic contact scales with the pair's mean hydrophobicity: at $\epsilon_{HH} = 1$, Ile-Ile is $-1.5$, Ile-Ala $-1.05$ and Ala-Ala $-0.6$.
+
+#### Solvent Exposure Energy
+
+For each hydrophobic residue ($H > 0$), exposed to solvent:
 
 $$E_{solvent} = \alpha \cdot H \cdot (6 - n_{neighbors})$$
 
-where $\alpha = 0.2$ and $n_{neighbors}$ is the number of occupied lattice sites among its 6 neighbours (this includes its chain neighbours).
+Where:
+- $\alpha = 0.2$ (scaling factor)
+- $H$ is the hydrophobicity score
+- $n_{neighbors}$ is the number of occupied adjacent lattice sites (0-6), including the residue's chain neighbours
 
-All constants can be changed in the UI. Energies are in arbitrary units and $k_B = 1$.
+### Monte Carlo Sampling
 
-### Monte Carlo sampling
+The Metropolis algorithm generates a Markov chain of conformations. Each step:
 
-Each step proposes **one** random move and applies the Metropolis rule:
+1. Chooses a move type (probabilities below), then proposes one random instance of it. If the proposal is illegal (it would overlap another residue, or the geometry does not allow it) the step is a rejected proposal
+2. Calculates the energy change $\Delta E = E_{new} - E_{old}$
+3. Accepts the move with probability:
+   - $P_{accept} = 1$ if $\Delta E \leq 0$
+   - $P_{accept} = e^{-\Delta E / T}$ if $\Delta E > 0$
 
-1. Choose a move type (probabilities below), then one random instance of it. If the instance is illegal (it would overlap another residue, or the geometry does not allow it) the step is a rejected proposal.
-2. Compute $\Delta E = E_{new} - E_{old}$.
-3. Accept with probability $1$ if $\Delta E \le 0$, otherwise $e^{-\Delta E / T}$.
+Every proposal has the same probability as its reverse, so at a constant temperature the chain samples the Boltzmann distribution. Temperature is in arbitrary units with $k_B = 1$.
 
-### Moves
+### Annealing Schedule
 
-| Move | What it does |
-|---|---|
-| **End** | Move a terminal residue to any free neighbour of the residue it is bonded to |
-| **Corner** | Flip an interior residue across a 90° kink (to the site `previous + next − current`) |
-| **Crankshaft** | For a U-shaped pair of residues, rotate the pair about the axis joining its two anchors (90°, 180° or 270°) |
-| **Pivot** | Rotate the head or tail of the chain about a randomly chosen residue by one of the 23 non-identity cube rotations |
-
-**Move probabilities.** *Pivot probability* and *Crankshaft probability* (defaults 0.25 and 0.5) are the probabilities of proposing those move types. The remainder (default 0.25) is spent on local moves: a residue is picked uniformly, and an end or corner move is proposed depending on whether it is terminal. If the two probabilities sum to more than 1 they are normalised. A crankshaft move needs a U-shape, so crankshaft-only runs cannot leave the straight starting chain.
-
-**Initial conformation.** A straight line along the x-axis, `(i, 0, 0)`.
-
-### Annealing
-
-The temperature falls **exponentially (geometrically)** from `T_start` to `T_end`:
+The temperature falls **exponentially (geometrically)** from $T_{start}$ to $T_{end}$ over the $S$ steps of a run:
 
 $$T(s) = T_{start}\left(\frac{T_{end}}{T_{start}}\right)^{s/(S-1)}, \qquad s = 0,\dots,S-1$$
 
-Defaults: `T_start = 2.0`, `T_end = 0.5`. Both must be positive.
+Defaults: $T_{start} = 2.0$, $T_{end} = 0.5$. Both must be positive.
+
+### Sampled Ensemble
+
+Besides its lowest-energy structure, every run records a sample of conformations: one every 10th step over the last 50% of the run. Their energies are shown in the **Ensemble** tab and their contact frequencies in the **Contacts** tab.
+
+## Model Aspects
+
+### HPQ Classification
+
+Amino acids are classified using modified Kyte-Doolittle hydrophobicity scores divided by 2. The charge is checked first, then the hydrophobicity:
+
+| Class | Rule | Residues | Scores |
+|---|---|---|---|
+| **Charged (Q)** | charge $\neq 0$ | R, K, H (+1); D, E (-1) | -2.25 to -1.60 |
+| **Hydrophobic (H)** | charge $= 0$ and $H > 0$ | A, C, F, I, L, M, V | 0.90 to 2.25 |
+| **Polar (P)** | charge $= 0$ and $H \leq 0$ | G, N, P, Q, S, T, W, Y | -1.75 to -0.20 |
+
+### Lattice Representation
+
+- **Cubic lattice**: Residues occupy integer coordinates (x,y,z)
+- **Self-avoiding walk**: No two residues occupy the same lattice site
+- **Bond constraints**: Sequential residues must be adjacent (face-connected)
+- **Initial conformation**: Straight line along the x-axis, `(i, 0, 0)`
+
+### Monte Carlo Moves
+
+Four types of moves maintain chain connectivity:
+- **End moves**: Move a terminal residue to any free neighbour of the residue it is bonded to
+- **Corner moves**: Flip an interior residue across a 90-degree kink (to the site `previous + next - current`)
+- **Pivot moves**: Rotate the head or tail of the chain about a randomly chosen residue, using one of the 23 non-identity cube rotations
+- **Crankshaft moves**: For a U-shaped pair of adjacent residues, rotate the pair about the axis joining its two anchor residues (90, 180 or 270 degrees)
+
+**Move probabilities.** *Pivot probability* (default 0.25) and *Crankshaft probability* (default 0.5) are the probabilities of proposing those move types. The remainder (default 0.25) goes to local moves: a residue is picked uniformly, and an end or corner move is proposed depending on whether it is terminal. If the two probabilities sum to more than 1 they are normalised.
 
 ## Installation
 
 ### Requirements
 - Python 3.9 or later (developed and tested on Python 3.13)
-- Packages in `requirements.txt` (Streamlit 1.40 or later is required)
+- Dependencies listed in `requirements.txt` (the interface was tested with Streamlit 1.67)
 
 ### Setup
 
@@ -111,132 +135,143 @@ pip install -r requirements.txt
 
 ## Usage
 
-### Running the application
+### Running the Application
 
 ```bash
 streamlit run app.py
 ```
 
-This opens the interface at `http://localhost:8501`.
+This launches the interactive Streamlit GUI at `http://localhost:8501`.
 
-### Landing page
+### Input
 
-Enter a sequence of one-letter amino-acid codes (at least 2 residues, e.g. `FSSLKKVSSLTTVASSLKKV`). Under *Advanced options*:
+#### Peptide Sequence
+Enter at least two amino acids using the 20 single-letter codes (A, C, D, E, F, G, H, I, K, L, M, N, P, Q, R, S, T, V, W, Y). Lower-case letters are accepted. The HPQ class of each residue is derived from its properties in `data/residues.json`.
 
-- **Random seed** (default 42)
-- **Number of independent runs** (1–1000, default 1)
-- **Total MC steps** (100–100000, default 1000)
+#### Configuration Parameters
 
-Short runs are rough: for the 20-residue example, the mean lowest energy over 10 seeds was about 2.1 after 1,000 steps, −3.3 after 10,000 and −4.9 after 50,000.
+On the landing page:
 
-### Workspace toolbar
+- **Random seed**: For reproducible simulations (default 42)
+- **Number of runs**: Independent Monte Carlo trajectories (1-1000)
+- **MC steps**: Total Monte Carlo steps per run (100-100000, default 1000)
 
-Once a simulation has started, the toolbar above the results lets you change and re-run:
+In the workspace toolbar, all of these can be changed and re-run, together with:
 
-- **Temperature & annealing**: initial and final temperature
+- **Temperature & Annealing**: Initial and final temperature
 - **Energy scores**: α, εHH, εHP, εPP, εQQ
-- **MC moves**: pivot and crankshaft probabilities
-- **Randomness & steps**: seed, number of runs, steps
+- **MC moves**: Pivot and crankshaft probabilities
+- **Reset parameters**: Restores every toolbar field to its default (it does not re-run the simulation)
 
-### Reproducibility
+#### Reproducibility
 
-Each run uses its own random generator seeded from `(seed, run index)`. The same seed gives the same results, run 1 of a multi-run experiment equals the single run with that seed, and no two (seed, run) pairs share a stream.
+Each run uses its own random generator seeded from the seed and the run index. The same seed always gives the same results, run 1 of a multi-run experiment equals the single run with that seed, and no two runs share a random stream.
 
 ### Output
 
-The workspace shows:
+#### Simulation Results
 
-| Where | Content |
-|---|---|
-| **Centre** | Interactive 3D view of the lowest-energy conformation of the selected run, coloured by hydrophobicity, local energy or charge |
-| **Energy** tab | Energy at every MC step (one run), or mean ± 1 std across runs at each step |
-| **Temperature** tab | The annealing schedule |
-| **Moves** tab | Number of *accepted* moves of each type, shown as log10(count + 1) |
-| **Contacts** tab | Heatmap of the fraction of runs whose lowest-energy structure has each residue contact |
-| **Contact dendrogram** tab | Hierarchical clustering (average linkage, Euclidean distance) of residues by their contact profiles; shown only if there is at least one contact |
-| **Simulation Statistics** | Initial, final and minimum energy, energy change, acceptance rate, accepted moves by type; mean ± std over runs when there is more than one |
+1. **Trajectory data**: Energy at every step for each run
+2. **Lowest-energy structures**: The lowest-energy conformation of each run, including the run and step where it was reached
+3. **Sampled ensemble**: Energies and contact frequencies from the last part of each run
+4. **Contact maps**: Residue-residue contact-frequency matrices
+5. **Energy statistics**: Initial, final and minimum energies, sampled energies, and acceptance rate (mean ± std over runs when there are several)
 
-*Acceptance rate* is accepted moves divided by all steps, including proposals that were illegal.
+#### Interactive Visualizations
 
-Downloads:
+The workspace shows the 3D structure in the centre and analysis tabs on the right:
 
-- **Current trajectory (JSON)**: per-step temperature, ΔE, acceptance, move type and energy for the selected run
-- **Lowest-energy structures (JSON)**: coordinates of the lowest-energy conformation of every run
+| Tab | Visualization | Info |
+|-----|---|---|
+| **Energy** | Energy at every MC step (one run), or mean ± 1 std across runs | Convergence; the temperature schedule is given under the plot |
+| **Ensemble** | Histogram of the sampled energies, pooled over runs | Where the runs settled, and over which temperature range |
+| **Moves** | Accepted moves of each type, as log10(count + 1) | Sampling efficiency |
+| **Contacts** | Heatmap of contact frequency | Contacts from the sampled ensemble or from each run's lowest-energy structure |
+| **Contact dendrogram** | Hierarchical clustering (average linkage, Euclidean distance) of residues by contact profile | Groups of residues with similar contacts; same source as the heatmap |
 
-## Project structure
+Below the tabs is a statistics table. *Acceptance rate* is accepted moves divided by all steps, including illegal proposals.
+
+Around the 3D structure:
+
+- Above the plot, the lowest energy of the selected run and the step where it was reached and, for several runs, the best run overall. The run list shows each run's lowest energy and marks the best run with ★
+- Colour by HPQ class (default), hydrophobicity, local energy or charge
+- Open red diamonds labelled **N** and **C** mark the chain termini; hovering shows the residue and its number
+- Under the plot, the sequence is shown with one box per residue coloured by class (orange H, blue P, pink Q) and numbered from the N-terminus
+
+Residue numbers start at 1 everywhere.
+
+#### Downloads
+
+- **Current trajectory (JSON)**: Per-step temperature, ΔE, acceptance, move type and energy for the selected run
+- **Lowest-energy structures (JSON)**: Coordinates of the lowest-energy conformation of every run
+
+## Project Structure
 
 ```
 hpq_lattice_model/
-├── app.py                    # Streamlit entry point
+├── app.py                    # Main entry point
 ├── requirements.txt
 ├── core/
-│   ├── config.py             # Default parameters and data path
 │   ├── simulation.py         # Runs one simulation (one run)
-│   └── validation.py         # Sequence validation
+│   ├── config.py             # Default parameters and data path
+│   └── validation.py         # Input validation
 ├── folding/
-│   ├── energy.py             # HPQ energy model
-│   ├── moves.py              # Move proposals (end, corner, crankshaft, pivot)
-│   └── relax.py              # Metropolis loop with annealing
+│   ├── energy.py             # HPQ energy calculations
+│   ├── moves.py              # Monte Carlo move proposals
+│   └── relax.py              # Metropolis loop, annealing and ensemble sampling
 ├── model/
-│   ├── chain.py              # Peptide chain
-│   ├── cube.py               # One residue
+│   ├── chain.py              # Peptide chain representation
+│   ├── cube.py               # Individual residue
 │   └── lattice.py            # Occupied sites on the cubic lattice
 ├── analytics/
 │   ├── contacts.py           # Contact graphs and contact-frequency matrix
-│   ├── statistics.py         # Statistics table
-│   └── trajectories.py       # Trajectory to energy trace
+│   ├── statistics.py         # Energy and trajectory stats
+│   └── trajectories.py       # Trajectory processing
 ├── ui/
-│   ├── state.py              # Session state defaults
-│   ├── pages/                # landing.py, workspace.py
-│   ├── panels/               # toolbar, run selector, analytics tabs, export
-│   └── plots/                # energy, temperature, moves, contacts, 3D lattice
+│   ├── colors.py             # HPQ class colours
+│   ├── state.py              # Session management
+│   ├── pages/
+│   │   ├── landing.py        # Input/configuration page
+│   │   └── workspace.py      # Results/analysis page
+│   ├── panels/
+│   │   ├── toolbar.py        # Parameters, re-run and reset
+│   │   ├── playback.py       # Run selector
+│   │   ├── analytics.py      # Analysis tabs and statistics table
+│   │   └── export.py         # Download buttons
+│   └── plots/
+│       ├── lattice.py        # 3D structure plot
+│       ├── sequence.py       # Coloured sequence strip
+│       ├── energy.py         # Energy plots
+│       ├── ensemble.py       # Sampled-energy histogram
+│       ├── moves.py          # Move-type plots
+│       └── contacts.py       # Contact heatmap and dendrogram
 ├── utils/
-│   └── io.py                 # Loads data/residues.json
+│   └── io.py                 # File I/O helpers
 ├── data/
-│   └── residues.json         # Residue hydrophobicity and charge
-├── tests/
-│   └── test_invariants.py    # Correctness checks
+│   └── residues.json         # Amino acid properties
 └── screenshots/
 ```
 
-## Implementation details
+## User Interface
 
-- **Energy** (`folding/energy.py`): `compute_contact_energy()` gives each residue half of each of its contacts (so every contact is counted once in the total); `compute_solvent_energy()` gives the exposure penalty. The total energy is **recomputed from scratch for the whole chain after every proposed move**, so a step costs O(n) in chain length. Measured on one machine: a 20-residue chain took about 0.24 s for 10,000 steps, and a 100-residue chain about 0.27 s for 2,000 steps.
-- **Rejected proposals**: with the default settings about 70% of proposals are illegal (they would overlap another residue) and are rejected without evaluating the energy. Of all steps in a typical 10,000-step run about 17% were accepted.
-- **Best structure**: the lowest-energy conformation seen during the run, including the starting conformation, is kept and reported.
-- **Trajectory log**: `total_energy` in each trajectory entry is the energy of the chain after that step (unchanged if the move was rejected); `valid` is false for illegal proposals.
-
-## Example workflow
-
-1. **Input sequence**: `FSSLKKVSSLTTVASSLKKV`
-2. **Configure**: 10 runs, 10000 steps, seed 42
-3. **Run**: inspect the 3D structure, the energy and temperature traces, the contact heatmap and the dendrogram
-4. **Download**: the trajectory and lowest-energy structure files
-
-## Limitations
-
-- **Not a structure predictor.** One bead per residue, no backbone or side-chain geometry, and a cubic lattice (which only allows contacts between residues whose sequence separation is odd). It illustrates folding concepts; it is not validated against real proteins or against published HP-model benchmarks.
-- **Energy function is heuristic.** The ε and α values are arbitrary. The hydrophobic effect is rewarded twice (H–H contacts and reduced exposure). The H–P penalty and the P–P attraction are additions to the standard HP model. Hydrophobicity magnitudes only enter the solvent term; contacts use residue class only. Histidine is always treated as charged +1, and charge interactions have no distance dependence or screening.
-- **Solvent term counts chain neighbours** as occupied sites, so the exposure of a residue depends on its position in the chain as well as on the fold.
-- **Annealing gives an optimisation result, not thermodynamics.** Temperature is in arbitrary units, MC steps are not physical time, and a single annealing run is not guaranteed to reach the global minimum. Short runs are far from converged.
-- **Consensus contacts** are averages over each run's lowest-energy structure, not an equilibrium ensemble average.
-- **Dendrogram** clusters residues by contact pattern; it is not a phylogenetic tree.
-- **Simulations run synchronously** inside the Streamlit script; large numbers of runs and steps will block the page until they finish.
-- **Screenshots** in `screenshots/` may show an earlier version of the interface.
-
-## User interface
-
-### Landing page
+### Landing Page
 - Sequence input with validation
 - Advanced options expander (seed, runs, steps)
 - "Start folding" button
 
-![Figure 1: landing page](screenshots/landing.jpg)
+![Figure 1](screenshots/landing.jpg)
 
-### Results workspace
-- Parameter toolbar with "Re-run simulation"
-- Interactive 3D structure viewer
-- Analysis tabs and statistics table
-- Download buttons
+### Results Workspace
+- Parameter toolbar with "Re-run simulation" and "Reset parameters"
+- Interactive 3D structure viewer with the coloured sequence below it
+- Run selector, download buttons and analysis tabs
+- Summary statistics table
 
-![Figure 2: results workspace](screenshots/workspace.jpg)
+![Figure 2](screenshots/workspace.jpg)
+
+## Example Workflow
+
+1. **Input sequence**: Enter desired peptide sequence (e.g., "FSSLKKVSSLTTVASSLKKV")
+2. **Configure**: 10 runs, 10000 steps, seed=42
+3. **Run simulation**: View the 3D structure of each run, the best run, energy and ensemble plots, and contact patterns
+4. **Download data**: Export trajectories and lowest-energy structures
