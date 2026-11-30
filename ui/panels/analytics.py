@@ -3,6 +3,7 @@ import streamlit as st
 from analytics.statistics import compute_statistics_table
 from ui.plots.energy import plot_energy_vs_step_interactive, plot_energy_multi_runs
 from ui.plots.ensemble import plot_sampled_energy_histogram
+from ui.plots.landscape import plot_landscape
 from ui.plots.moves import plot_moves_histogram_single, plot_moves_histogram_multi
 from ui.plots.contacts import (
     SOURCES,
@@ -10,29 +11,13 @@ from ui.plots.contacts import (
     contact_dendrogram_from_runs,
 )
 
-def _temperature_note(trajectory):
-    """One-line description of the temperature schedule."""
-    t_first, t_last = trajectory[0]["temperature"], trajectory[-1]["temperature"]
-    if abs(t_first - t_last) < 1e-12:
-        return f"Fixed temperature T = {t_first:.3g}."
-    return f"Annealing: T falls exponentially from {t_first:.3g} to {t_last:.3g}."
-
-def _ensemble_note(results):
-    """Where the sampled ensemble comes from, and whether it is an equilibrium sample."""
-    e = results[0]["ensemble"]
-    window = f"every 10th step of the last 50% of each run ({sum(r['ensemble']['n_samples'] for r in results)} samples)"
-    return (
-        f"Sampled {window}, while T fell from {e['T_first']:.3g} to {e['T_last']:.3g}. "
-        "This mixes temperatures, so it describes where the runs ended up, not an equilibrium average."
-    )
-
 def analytics_panel():
     """Render analytics panel with tabs for different visualizations."""
     results = st.session_state.get("results", [])
     if not results:
         return
 
-    tabs = st.tabs(["Energy", "Ensemble", "Moves", "Contacts", "Contact dendrogram"])
+    tabs = st.tabs(["Energy", "Ensemble", "Landscape", "Moves", "Contacts", "Contact dendrogram"])
 
     with tabs[0]:
         if len(results) == 1:
@@ -40,13 +25,20 @@ def analytics_panel():
         else:
             fig = plot_energy_multi_runs([r["trajectory"] for r in results])
         st.plotly_chart(fig)
-        st.caption(_temperature_note(results[0]["trajectory"]))
 
     with tabs[1]:
         st.plotly_chart(plot_sampled_energy_histogram(results))
-        st.caption(_ensemble_note(results))
 
     with tabs[2]:
+        figs = plot_landscape(results)
+        if figs is not None:
+            c1, c2 = st.columns(2)
+            c1.plotly_chart(figs[0])
+            c2.plotly_chart(figs[1])
+        else:
+            st.info("The lowest-energy structure has no contacts, so there is no landscape to show.")
+
+    with tabs[3]:
         if len(results) == 1:
             fig = plot_moves_histogram_single(results[0])
         else:
@@ -55,7 +47,7 @@ def analytics_panel():
 
     seq = st.session_state.get("sequence", "")
 
-    with tabs[3]:
+    with tabs[4]:
         source = st.radio("Contacts from", SOURCES, key="contact_source", horizontal=True)
         fig = contact_heatmap_from_runs(results, seq, source)
         if fig is not None:
@@ -65,7 +57,7 @@ def analytics_panel():
             else:
                 st.caption("Fraction of runs whose lowest-energy structure has each contact.")
 
-    with tabs[4]:
+    with tabs[5]:
         fig = contact_dendrogram_from_runs(results, seq, st.session_state["contact_source"])
         if fig is not None:
             st.pyplot(fig)

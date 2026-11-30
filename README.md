@@ -88,7 +88,20 @@ Defaults: $T_{start} = 2.0$, $T_{end} = 0.5$. Both must be positive.
 
 ### Sampled Ensemble
 
-Besides its lowest-energy structure, every run records a sample of conformations: one every 10th step over the last 50% of the run. Their energies are shown in the **Ensemble** tab and their contact frequencies in the **Contacts** tab.
+Besides its lowest-energy structure, every run records a sample of conformations: one every 10th step over the last 50% of the run. Their energies are shown in the **Ensemble** tab, their contact frequencies in the **Contacts** tab, and their contact counts and contact sets in the **Landscape** tab. 
+
+### Landscape
+
+The **Landscape** tab maps the sampled conformations (pooled over runs) onto two coordinates:
+
+- **Total contacts**: the number of non-bonded contacts in the conformation
+- **Native-contact fraction $Q$**: the fraction of the contacts of the lowest-energy structure found (over all runs) that are present
+
+Samples are binned on these two coordinates, and the height is
+
+$$F = -\ln\frac{P}{P_{max}}$$
+
+where $P$ is the fraction of samples in a bin. The most visited bin has $F = 0$ and rarer bins are higher. Empty bins are left blank, with no interpolation or smoothing. The tab shows a 2D map and a 3D surface of the same data, and hovering a bin shows its sample count and mean energy.
 
 ## Model Aspects
 
@@ -173,7 +186,7 @@ Each run uses its own random generator seeded from the seed and the run index. T
 
 1. **Trajectory data**: Energy at every step for each run
 2. **Lowest-energy structures**: The lowest-energy conformation of each run, including the run and step where it was reached
-3. **Sampled ensemble**: Energies and contact frequencies from the last part of each run
+3. **Sampled ensemble**: Energies, contact frequencies, contact counts and contact sets from the last part of each run
 4. **Contact maps**: Residue-residue contact-frequency matrices
 5. **Energy statistics**: Initial, final and minimum energies, sampled energies, and acceptance rate (mean ± std over runs when there are several)
 
@@ -185,6 +198,7 @@ The workspace shows the 3D structure in the centre and analysis tabs on the righ
 |-----|---|---|
 | **Energy** | Energy at every MC step (one run), or mean ± 1 std across runs | Convergence; the temperature schedule is given under the plot |
 | **Ensemble** | Histogram of the sampled energies, pooled over runs | Where the runs settled, and over which temperature range |
+| **Landscape** | 2D map and 3D surface of $F = -\ln(P/P_{max})$ over total contacts and native-contact fraction $Q$, from the sampled ensemble | Whether sampling funnels toward the lowest-energy structure |
 | **Moves** | Accepted moves of each type, as log10(count + 1) | Sampling efficiency |
 | **Contacts** | Heatmap of contact frequency | Contacts from the sampled ensemble or from each run's lowest-energy structure |
 | **Contact dendrogram** | Hierarchical clustering (average linkage, Euclidean distance) of residues by contact profile | Groups of residues with similar contacts; same source as the heatmap |
@@ -225,6 +239,7 @@ hpq_lattice_model/
 │   └── lattice.py            # Occupied sites on the cubic lattice
 ├── analytics/
 │   ├── contacts.py           # Contact graphs and contact-frequency matrix
+│   ├── landscape.py          # Binned contacts-vs-Q free-energy map
 │   ├── statistics.py         # Energy and trajectory stats
 │   └── trajectories.py       # Trajectory processing
 ├── ui/
@@ -243,6 +258,7 @@ hpq_lattice_model/
 │       ├── sequence.py       # Coloured sequence strip
 │       ├── energy.py         # Energy plots
 │       ├── ensemble.py       # Sampled-energy histogram
+│       ├── landscape.py      # Landscape 2D map and 3D surface
 │       ├── moves.py          # Move-type plots
 │       └── contacts.py       # Contact heatmap and dendrogram
 ├── utils/

@@ -5,15 +5,18 @@ import numpy as np
 
 from folding.moves import propose_move, apply_move
 
-def _add_contacts(counts, chain):
-    """Add the current non-bonded contacts of the chain to a symmetric count matrix."""
+def _sample_contacts(counts, chain):
+    """Add the chain's non-bonded contacts to a symmetric count matrix."""
     lattice = chain.lattice
+    pairs = []
     for cube in chain.residues:
         for nbr in lattice.get_neighbours(cube.position):
             other = lattice.get_cube(nbr)
             if other is not None and other.index > cube.index + 1:
                 counts[cube.index, other.index] += 1
                 counts[other.index, cube.index] += 1
+                pairs.append((cube.index, other.index))
+    return pairs
 
 def relax_chain(
     chain,
@@ -28,7 +31,8 @@ def relax_chain(
     sample_frac=0.5,
     sample_every=10,
 ):
-    """Metropolis Monte Carlo with exponential (geometric) annealing."""
+    """
+    Metropolis Monte Carlo with exponential (geometric) annealing."""
     if n_steps < 1:
         raise ValueError("n_steps must be at least 1.")
     if T_start <= 0 or T_end <= 0:
@@ -48,6 +52,7 @@ def relax_chain(
     contact_counts = np.zeros((n, n))
     sample_energies = []
     sample_T = []
+    sample_contacts = []
 
     for step in range(n_steps):
         fraction = step / (n_steps - 1) if n_steps > 1 else 0.0
@@ -92,9 +97,9 @@ def relax_chain(
             "total_energy": old_energy,  # energy of the current chain after this step
         })
 
-        # Ensemble sampling window 
+        # Ensemble sampling window (rejected / illegal steps count: the chain stays put)
         if step >= sample_start and (step - sample_start) % sample_every == 0:
-            _add_contacts(contact_counts, chain)
+            sample_contacts.append(_sample_contacts(contact_counts, chain))
             sample_energies.append(old_energy)
             sample_T.append(temperature)
 
@@ -102,6 +107,8 @@ def relax_chain(
     ensemble = {
         "contact_freq": contact_counts / n_samples,
         "energies": sample_energies,
+        "contacts": sample_contacts, 
+        "n_contacts": [len(c) for c in sample_contacts],
         "n_samples": n_samples,
         "T_first": sample_T[0],
         "T_last": sample_T[-1],
